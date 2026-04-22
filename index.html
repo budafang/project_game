@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>多關卡專案管理挑戰</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { overscroll-behavior-y: contain; }
+        .card {
+            transition: transform 0.3s ease-out, opacity 0.3s ease-out, box-shadow 0.3s;
+            transform-origin: 50% 100%;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        .dragging {
+            transition: none;
+            cursor: grabbing !important;
+        }
+        .swipe-left { transform: translate(-200%, 20px) rotate(-20deg); opacity: 0; }
+        .swipe-right { transform: translate(200%, 20px) rotate(20deg); opacity: 0; }
+        
+        .badge { transition: opacity 0.2s; opacity: 0; }
+        .show-badge { opacity: 1; }
+
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-10px); }
+            75% { transform: translateX(10px); }
+        }
+        .shake-screen { animation: shake 0.4s; }
+
+        @keyframes levelUpPulse {
+            0% { transform: scale(1); opacity: 0; }
+            50% { transform: scale(1.1); opacity: 1; }
+            100% { transform: scale(1); opacity: 0; }
+        }
+        .level-up-anim { animation: levelUpPulse 1.5s ease-out forwards; }
+        
+        /* 關卡主題顏色轉換 */
+        .theme-l1 { --theme-color: #4f46e5; --theme-light: #e0e7ff; } /* Indigo */
+        .theme-l2 { --theme-color: #059669; --theme-light: #d1fae5; } /* Emerald */
+        .theme-l3 { --theme-color: #dc2626; --theme-light: #fee2e2; } /* Red */
+    </style>
+</head>
+<body class="bg-slate-900 h-screen w-screen flex items-center justify-center font-sans overflow-hidden text-slate-800 transition-colors duration-500" id="body-bg">
+
+    <div id="game-container" class="bg-slate-50 w-full max-w-md h-full sm:h-[85vh] sm:rounded-3xl shadow-2xl relative flex flex-col overflow-hidden transition-colors duration-500">
+        
+        <!-- 開始畫面 -->
+        <div id="start-screen" class="absolute inset-0 bg-gradient-to-br from-indigo-700 to-slate-900 z-50 flex flex-col items-center justify-center text-white p-8 text-center transition-opacity duration-500">
+            <h1 class="text-4xl font-bold mb-4 leading-tight">西行大願<br><span class="text-2xl text-yellow-300">專案經理修煉之旅</span></h1>
+            <div class="mb-8 text-slate-200 space-y-2 text-left bg-black/30 p-4 rounded-xl">
+                <p>🏆 <strong>遊戲規則：</strong>這是一場三階段的試煉</p>
+                <p>🔹 <strong>Level 1:</strong> 產出(Outputs) vs 價值(Outcomes)</p>
+                <p>🔹 <strong>Level 2:</strong> 瀑布式(Waterfall) vs 敏捷式(Agile)</p>
+                <p>🔹 <strong>Level 3:</strong> 帕金森定律 vs 墨菲定律</p>
+                <p class="text-yellow-300 text-sm mt-4 text-center">答對 5 題自動晉級，答錯扣 5 秒！</p>
+            </div>
+            <button onclick="startGame()" class="bg-yellow-400 text-slate-900 font-bold text-xl px-10 py-4 rounded-full shadow-lg hover:bg-yellow-300 hover:scale-105 transition-transform">
+                開始挑戰
+            </button>
+        </div>
+
+        <!-- 結束畫面 -->
+        <div id="end-screen" class="absolute inset-0 bg-slate-900 z-50 flex flex-col items-center justify-center text-white p-8 text-center hidden">
+            <h2 class="text-4xl font-bold mb-2" id="end-title">試煉結束</h2>
+            <div class="bg-slate-800 rounded-2xl p-6 w-full mb-8 border border-slate-700">
+                <p class="text-sm text-slate-400">總分</p>
+                <p id="final-score" class="text-5xl font-bold text-yellow-400 mb-4">0</p>
+                <div class="flex justify-between text-sm">
+                    <span>最高 Combo: <span id="final-combo" class="font-bold text-white">0</span></span>
+                    <span>到達關卡: <span id="final-level" class="font-bold text-white">1</span></span>
+                </div>
+            </div>
+            <p id="end-message" class="mb-8 text-lg font-medium"></p>
+            <button onclick="resetGame()" class="bg-indigo-500 text-white font-bold text-lg px-8 py-3 rounded-full shadow-lg hover:bg-indigo-400 transition-colors">
+                重新修煉
+            </button>
+        </div>
+
+        <!-- Level Up 動畫遮罩 -->
+        <div id="level-up-screen" class="absolute inset-0 z-40 flex items-center justify-center hidden pointer-events-none">
+            <div class="bg-black/80 w-full h-full absolute"></div>
+            <div class="relative z-10 text-center text-white px-4">
+                <h2 class="text-5xl font-black text-yellow-400 mb-2 italic">LEVEL UP!</h2>
+                <p id="level-up-text" class="text-2xl font-bold"></p>
+                <div class="mt-4 flex justify-center gap-4 text-lg">
+                    <span class="bg-slate-700 px-4 py-2 rounded-lg" id="lvl-up-left"></span>
+                    <span class="text-yellow-400 font-bold self-center">VS</span>
+                    <span class="bg-slate-700 px-4 py-2 rounded-lg" id="lvl-up-right"></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 遊戲主體 UI -->
+        <div class="flex-none p-4 bg-white shadow-sm z-10 flex justify-between items-center relative transition-colors duration-300" id="top-bar">
+            <div class="flex flex-col">
+                <span class="text-xs text-slate-400 font-bold uppercase tracking-wider" id="level-indicator">Level 1</span>
+                <span id="score-display" class="text-2xl font-black text-slate-700">0</span>
+            </div>
+            <div class="flex flex-col items-center">
+                <span class="text-xs text-slate-400 font-bold uppercase tracking-wider">Time</span>
+                <span id="time-display" class="text-2xl font-black text-slate-800">60s</span>
+            </div>
+            <div class="flex flex-col items-end">
+                <span class="text-xs text-slate-400 font-bold uppercase tracking-wider">Combo</span>
+                <span id="combo-display" class="text-2xl font-black text-orange-500">0</span>
+            </div>
+            
+            <div id="feedback-banner" class="absolute top-full left-0 w-full p-2 text-center text-white font-bold text-sm transform -translate-y-full opacity-0 transition-all z-0"></div>
+        </div>
+
+        <!-- 卡片堆疊區 -->
+        <div id="card-area" class="flex-1 relative overflow-hidden flex items-center justify-center p-6 perspective-1000 bg-slate-100">
+            <!-- 關卡背景提示 -->
+            <div class="absolute inset-0 flex flex-col items-center justify-center opacity-10 pointer-events-none select-none z-0">
+                <div class="text-6xl mb-4" id="bg-icon">📖</div>
+                <div class="text-3xl font-black text-center" id="bg-text">L1<br>真經 vs 廢紙</div>
+            </div>
+            <!-- 卡片容器 -->
+        </div>
+
+        <!-- 底部按鈕區 (會隨關卡動態變更) -->
+        <div class="flex-none p-6 flex justify-between gap-4 z-10 bg-white" id="bottom-bar">
+            <button onclick="handleButtonClick('left')" class="flex-1 border-2 text-slate-600 rounded-2xl py-3 font-bold text-md shadow-sm transition-all flex flex-col items-center group active:scale-95" id="btn-left">
+                <span class="text-xl mb-1 group-hover:-translate-x-1 transition-transform">⬅️</span>
+                <span id="btn-text-left">產出 (Outputs)</span>
+            </button>
+            <button onclick="handleButtonClick('right')" class="flex-1 border-2 text-slate-600 rounded-2xl py-3 font-bold text-md shadow-sm transition-all flex flex-col items-center group active:scale-95" id="btn-right">
+                <span class="text-xl mb-1 group-hover:translate-x-1 transition-transform">➡️</span>
+                <span id="btn-text-right">價值 (Outcomes)</span>
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // --- 多關卡題庫與設定 ---
+        const levelData = [
+            {
+                level: 1,
+                title: "真經 vs 廢紙",
+                icon: "📖",
+                leftText: "產出\n(Outputs)",
+                rightText: "價值\n(Outcomes)",
+                btnLeft: "產出 (Outputs)",
+                btnRight: "價值 (Outcomes)",
+                themeLight: "bg-indigo-50",
+                themeBorder: "border-indigo-200",
+                questions: [
+                    { text: "如期、如質、如預算交付了 10 支短影音", answer: "left" },
+                    { text: "完成了 365 天的社群連載貼文發布計畫", answer: "left" },
+                    { text: "建立了有 50 個頁面的全新官方網站", answer: "left" },
+                    { text: "舉辦了三場超過 500 人參加的線上研討會", answer: "left" },
+                    { text: "為組織交付了實質的商業價值 (Business Value)", answer: "right" },
+                    { text: "社群活動帶來了 20% 的品牌好感度提升", answer: "right" },
+                    { text: "透過網站改版，讓線上課程轉換率提升 15%", answer: "right" },
+                    { text: "線上研討會成功帶來 50 筆新客戶訂單", answer: "right" }
+                ]
+            },
+            {
+                level: 2,
+                title: "陣法選擇",
+                icon: "⚔️",
+                leftText: "瀑布式\n(Waterfall)",
+                rightText: "敏捷式\n(Agile)",
+                btnLeft: "瀑布式 (Waterfall)",
+                btnRight: "敏捷式 (Agile)",
+                themeLight: "bg-emerald-50",
+                themeBorder: "border-emerald-200",
+                questions: [
+                    { text: "目標已知、解法已知的「紅孩兒」情境", answer: "left" },
+                    { text: "傳統線性順序，每階段必須完成才能進入下一階段", answer: "left" },
+                    { text: "客戶需求與規格非常明確，且不可隨意變更", answer: "left" },
+                    { text: "建造一座跨海大橋的工程專案", answer: "left" },
+                    { text: "目標已知、解法未知的「神祕森林」情境", answer: "right" },
+                    { text: "具迭代性，根據需求不斷修改與適應變化", answer: "right" },
+                    { text: "處於高度變動 (VUCA) 的環境，需求朝令夕改", answer: "right" },
+                    { text: "開發一款全新概念的手機社交 APP", answer: "right" }
+                ]
+            },
+            {
+                level: 3,
+                title: "專案劫數",
+                icon: "👹",
+                leftText: "帕金森\n定律",
+                rightText: "墨菲\n定律",
+                btnLeft: "帕金森定律",
+                btnRight: "墨菲定律",
+                themeLight: "bg-rose-50",
+                themeBorder: "border-rose-200",
+                questions: [
+                    { text: "工作會自動膨脹，填滿所有被分配的時間", answer: "left" },
+                    { text: "給豬八戒 5 天的任務，他一定會拖到第 5 天才交", answer: "left" },
+                    { text: "預算有 10 萬，團隊就一定會想辦法把 10 萬花光", answer: "left" },
+                    { text: "會議表定兩小時，就算提早討論完也會聊到時間到", answer: "left" },
+                    { text: "任何有可能出錯的地方，就一定會出錯", answer: "right" },
+                    { text: "準備了三個完美備案，結果發生了第四種意外", answer: "right" },
+                    { text: "絕不可忽視風險管理，因為最壞的情況總會發生", answer: "right" },
+                    { text: "系統上線前測試都很正常，正式發布當天伺服器卻燒了", answer: "right" }
+                ]
+            }
+        ];
+
+        let currentLevelIndex = 0;
+        let activeQuestions = [];
+        let score = 0;
+        let combo = 0;
+        let maxCombo = 0;
+        let correctInLevel = 0; // 當前關卡答對題數
+        let timeLeft = 60;
+        let timer = null;
+        let isGameActive = false;
+
+        // DOM 元素
+        const cardArea = document.getElementById('card-area');
+        const scoreDisplay = document.getElementById('score-display');
+        const comboDisplay = document.getElementById('combo-display');
+        const timeDisplay = document.getElementById('time-display');
+        const feedbackBanner = document.getElementById('feedback-banner');
+        const gameContainer = document.getElementById('game-container');
+        const levelIndicator = document.getElementById('level-indicator');
+
+        // 洗牌演算法
+        function shuffle(array) {
+            let currentIndex = array.length, randomIndex;
+            while (currentIndex !== 0) {
+                randomIndex = Math.floor(Math.random() * currentIndex);
+                currentIndex--;
+                [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]];
+            }
+            return array;
+        }
+
+        function applyLevelTheme(lvlData) {
+            // 更新 UI 標籤
+            levelIndicator.innerText = `Level ${lvlData.level}`;
+            document.getElementById('bg-icon').innerText = lvlData.icon;
+            document.getElementById('bg-text').innerHTML = `L${lvlData.level}<br>${lvlData.title}`;
+            
+            // 更新按鈕文字
+            document.getElementById('btn-text-left').innerText = lvlData.btnLeft;
+            document.getElementById('btn-text-right').innerText = lvlData.btnRight;
+            
+            // 變更背景顏色
+            cardArea.className = `flex-1 relative overflow-hidden flex items-center justify-center p-6 perspective-1000 transition-colors duration-500 ${lvlData.themeLight}`;
+            document.getElementById('btn-left').className = `flex-1 border-2 text-slate-700 bg-white rounded-2xl py-3 font-bold text-md shadow-sm transition-all flex flex-col items-center group active:scale-95 ${lvlData.themeBorder}`;
+            document.getElementById('btn-right').className = `flex-1 border-2 text-slate-700 bg-white rounded-2xl py-3 font-bold text-md shadow-sm transition-all flex flex-col items-center group active:scale-95 ${lvlData.themeBorder}`;
+        }
+
+        // 初始化遊戲
+        function startGame() {
+            document.getElementById('start-screen').classList.add('opacity-0');
+            setTimeout(() => {
+                document.getElementById('start-screen').classList.add('hidden');
+            }, 500);
+
+            score = 0;
+            combo = 0;
+            maxCombo = 0;
+            timeLeft = 60;
+            currentLevelIndex = 0;
+            correctInLevel = 0;
+            
+            setupLevel();
+            updateUI();
+
+            // 啟動計時器
+            clearInterval(timer);
+            timer = setInterval(() => {
+                if(!isGameActive && document.getElementById('level-up-screen').classList.contains('hidden') === false) {
+                    // 升級動畫播放時暫停計時
+                    return; 
+                }
+                timeLeft--;
+                updateUI();
+                if (timeLeft <= 0) endGame();
+            }, 1000);
+        }
+
+        function setupLevel() {
+            const lvlData = levelData[currentLevelIndex];
+            activeQuestions = shuffle([...lvlData.questions]);
+            correctInLevel = 0;
+            applyLevelTheme(lvlData);
+            isGameActive = true;
+            renderCards();
+        }
+
+        function triggerLevelUp() {
+            isGameActive = false;
+            currentLevelIndex++;
+            const nextLvl = levelData[currentLevelIndex];
+            
+            const luScreen = document.getElementById('level-up-screen');
+            document.getElementById('level-up-text').innerText = nextLvl.title;
+            document.getElementById('lvl-up-left').innerText = nextLvl.btnLeft;
+            document.getElementById('lvl-up-right').innerText = nextLvl.btnRight;
+            
+            luScreen.classList.remove('hidden');
+            luScreen.classList.add('level-up-anim');
+
+            // 給予 5 秒獎勵時間
+            timeLeft += 5;
+            showFeedback('升級獎勵！時間 +5 秒 ⏰', 'bg-blue-500');
+            
+            setTimeout(() => {
+                luScreen.classList.add('hidden');
+                luScreen.classList.remove('level-up-anim');
+                setupLevel();
+            }, 2000);
+        }
+
+        function updateUI() {
+            scoreDisplay.innerText = score;
+            comboDisplay.innerText = combo;
+            timeDisplay.innerText = Math.max(0, timeLeft) + 's';
+            if (timeLeft <= 10) timeDisplay.classList.add('text-red-500');
+            else timeDisplay.classList.remove('text-red-500');
+        }
+
+        // 渲染卡片
+        function renderCards() {
+            // 清除舊卡片 (保留背景字)
+            Array.from(cardArea.children).forEach(child => {
+                if(child.classList.contains('card')) child.remove();
+            });
+
+            const lvlData = levelData[currentLevelIndex];
+            
+            // 渲染最多 3 張卡片產生堆疊
+            for (let i = Math.min(2, activeQuestions.length - 1); i >= 0; i--) {
+                const q = activeQuestions[i];
+                const card = document.createElement('div');
+                const isTop = (i === 0);
+                
+                card.className = `card absolute w-full max-w-[320px] bg-white rounded-3xl p-8 flex flex-col justify-center items-center text-center shadow-xl border border-slate-200 cursor-grab ${isTop ? 'z-20' : 'z-10'}`;
+                card.style.height = '60%';
+                
+                if (!isTop) {
+                    card.style.transform = `scale(${1 - i * 0.05}) translateY(${i * 20}px)`;
+                    card.style.opacity = 1 - i * 0.2;
+                }
+
+                card.innerHTML = `
+                    <div class="absolute top-4 left-4 border-2 border-slate-400 text-slate-500 font-bold rounded-lg px-3 py-1 text-lg badge transform -rotate-12 bg-white z-10" id="badge-left-${i}">${lvlData.leftText.replace('\n', '<br>')}</div>
+                    <div class="absolute top-4 right-4 border-2 border-indigo-500 text-indigo-500 font-bold rounded-lg px-3 py-1 text-lg badge transform rotate-12 bg-white z-10" id="badge-right-${i}">${lvlData.rightText.replace('\n', '<br>')}</div>
+                    <p class="text-xl md:text-2xl font-bold leading-relaxed text-slate-700">${q.text}</p>
+                `;
+
+                if (isTop) {
+                    makeCardDraggable(card, q);
+                    card.id = 'active-card';
+                }
+
+                cardArea.appendChild(card);
+            }
+            
+            // 循環題庫
+            if (activeQuestions.length <= 1) {
+                activeQuestions = activeQuestions.concat(shuffle([...lvlData.questions]));
+            }
+        }
+
+        function makeCardDraggable(card, questionData) {
+            let startX = 0;
+            let currentX = 0;
+            let isDragging = false;
+            const threshold = window.innerWidth * 0.25;
+
+            const onDragStart = (e) => {
+                if (!isGameActive) return;
+                isDragging = true;
+                startX = e.type.includes('mouse') ? e.clientX : e.touches[0].clientX;
+                card.classList.add('dragging');
+            };
+
+            const onDragMove = (e) => {
+                if (!isDragging || !isGameActive) return;
+                const clientX = e.type.includes('mouse') ? e.clientX : e.touches[0].clientX;
+                currentX = clientX - startX;
+                
+                const rotate = currentX * 0.05;
+                card.style.transform = `translate(${currentX}px, ${Math.abs(currentX)*0.1}px) rotate(${rotate}deg)`;
+
+                const badgeLeft = document.getElementById(`badge-left-0`);
+                const badgeRight = document.getElementById(`badge-right-0`);
+                
+                if (currentX < -20) {
+                    badgeLeft.classList.add('show-badge');
+                    badgeRight.classList.remove('show-badge');
+                } else if (currentX > 20) {
+                    badgeRight.classList.add('show-badge');
+                    badgeLeft.classList.remove('show-badge');
+                } else {
+                    badgeLeft.classList.remove('show-badge');
+                    badgeRight.classList.remove('show-badge');
+                }
+            };
+
+            const onDragEnd = (e) => {
+                if (!isDragging || !isGameActive) return;
+                isDragging = false;
+                card.classList.remove('dragging');
+
+                if (currentX < -threshold) {
+                    card.classList.add('swipe-left');
+                    checkAnswer('left', questionData.answer);
+                } else if (currentX > threshold) {
+                    card.classList.add('swipe-right');
+                    checkAnswer('right', questionData.answer);
+                } else {
+                    card.style.transform = `translate(0px, 0px) rotate(0deg)`;
+                    document.getElementById(`badge-left-0`).classList.remove('show-badge');
+                    document.getElementById(`badge-right-0`).classList.remove('show-badge');
+                }
+                currentX = 0;
+            };
+
+            card.addEventListener('mousedown', onDragStart);
+            window.addEventListener('mousemove', onDragMove);
+            window.addEventListener('mouseup', onDragEnd);
+            card.addEventListener('touchstart', onDragStart, {passive: true});
+            window.addEventListener('touchmove', onDragMove, {passive: true});
+            window.addEventListener('touchend', onDragEnd);
+        }
+
+        function handleButtonClick(guess) {
+            if (!isGameActive) return;
+            const card = document.getElementById('active-card');
+            if (!card) return;
+            
+            const questionData = activeQuestions[0];
+            if (guess === 'left') card.classList.add('swipe-left');
+            else card.classList.add('swipe-right');
+            
+            checkAnswer(guess, questionData.answer);
+        }
+
+        function checkAnswer(guess, actual) {
+            isGameActive = false; 
+
+            if (guess === actual) {
+                // 答對
+                combo++;
+                if (combo > maxCombo) maxCombo = combo;
+                correctInLevel++;
+                
+                // 分數計算：隨關卡難度與 combo 增加
+                const levelMultiplier = currentLevelIndex + 1;
+                const points = 10 * levelMultiplier * (1 + (combo * 0.1)); 
+                score += Math.round(points);
+                
+                showFeedback(`答對了！ ${combo > 1 ? combo+' Combo🔥' : ''}`, 'bg-green-500');
+            } else {
+                // 答錯
+                combo = 0;
+                timeLeft -= 5; 
+                showFeedback('答錯了！扣 5 秒 ⏱️', 'bg-red-500');
+                
+                gameContainer.classList.add('shake-screen');
+                setTimeout(() => gameContainer.classList.remove('shake-screen'), 400);
+            }
+
+            updateUI();
+
+            // 移除已答完的題目
+            activeQuestions.shift();
+
+            // 檢查是否達到升級條件 (每關答對 5 題升級，最後一關無限)
+            setTimeout(() => {
+                if (correctInLevel >= 5 && currentLevelIndex < levelData.length - 1) {
+                    triggerLevelUp();
+                } else {
+                    renderCards();
+                    isGameActive = true;
+                    if (timeLeft <= 0) endGame();
+                }
+            }, 300);
+        }
+
+        function showFeedback(text, colorClass) {
+            feedbackBanner.className = `absolute top-0 left-0 w-full p-3 text-center text-white font-bold text-md transform transition-all z-30 ${colorClass}`;
+            feedbackBanner.innerText = text;
+            
+            requestAnimationFrame(() => {
+                feedbackBanner.classList.remove('top-0', '-translate-y-full', 'opacity-0');
+                feedbackBanner.classList.add('translate-y-0', 'opacity-100');
+            });
+
+            setTimeout(() => {
+                feedbackBanner.classList.add('-translate-y-full', 'opacity-0');
+            }, 1000);
+        }
+
+        function endGame() {
+            clearInterval(timer);
+            isGameActive = false;
+            
+            document.getElementById('end-screen').classList.remove('hidden');
+            document.getElementById('final-score').innerText = score;
+            document.getElementById('final-combo').innerText = maxCombo;
+            document.getElementById('final-level').innerText = currentLevelIndex + 1;
+
+            const msgEl = document.getElementById('end-message');
+            if (currentLevelIndex === 2 && score > 800) {
+                document.getElementById('end-title').innerText = "修成正果";
+                msgEl.innerHTML = "太神啦！你已具備<span class='text-yellow-400'>神級專案經理</span>的思維，無懼任何 VUCA 挑戰！";
+            } else if (currentLevelIndex >= 1) {
+                document.getElementById('end-title').innerText = "歷劫歸來";
+                msgEl.innerHTML = "很不錯！你已經突破了表象，掌握了<span class='text-yellow-400'>陣法應變</span>的心法！";
+            } else {
+                document.getElementById('end-title').innerText = "取經失敗";
+                msgEl.innerHTML = "革命尚未成功，小心陷入<span class='text-yellow-400'>做完就好的陷阱</span>！再試一次吧。";
+            }
+        }
+
+        function resetGame() {
+            document.getElementById('end-screen').classList.add('hidden');
+            startGame();
+        }
+    </script>
+</body>
+</html>
